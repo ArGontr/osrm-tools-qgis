@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 import os
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
@@ -14,6 +14,7 @@ from qgis.core import (
 )
 
 from ..base import OsrmAlgorithmBase, haversine_km
+from ..osrm_client import table
 from ..writers import append_csv, read_ids, write_xlsx
 
 HEADER = ['id_demanda', 'id_centro', 'minutos', 'km', 'km_euclid',
@@ -28,7 +29,7 @@ class AssignCenters(OsrmAlgorithmBase):
     def displayName(self):  # noqa: N802
         return ('Asignar demanda a centros de servicio (masivo)')
 
-    def group(self):
+    def group(self):  # noqa: N802
         return ('Matrices y asignacion')
 
     def groupId(self):  # noqa: N802
@@ -143,17 +144,18 @@ class AssignCenters(OsrmAlgorithmBase):
             feedback.pushInfo(('Reanudando: {0} ya procesadas').format(len(done_ids)))
         pending = [d for d in demand if d[0] not in done_ids]
 
-        # Armar bloques cuyos candidatos quepan en una llamada al servidor
+        # Armar bloques cuyos candidatos quepan en una llamada al servidor.
+        # Tupla de demanda: (id, x, y, candidatos, bandera_radio).
         chunks = []
         cur = []
         union = set()
         for item in pending:
-            add = set(item[2]) - union
+            add = set(item[3]) - union
             if cur and (len(union) + len(add) + len(cur) + 1 > max_locs):
                 chunks.append(cur)
                 cur = []
                 union = set()
-                add = set(item[2])
+                add = set(item[3])
             cur.append(item)
             union |= add
         if cur:
