@@ -15,7 +15,7 @@ from qgis.core import (
 
 from ..base import OsrmAlgorithmBase, haversine_km
 from ..osrm_client import table
-from ..writers import append_csv, read_ids, write_xlsx
+from ..writers import append_csv, prune_csv, read_ids, write_csv, write_xlsx
 
 HEADER = ['id_demanda', 'id_centro', 'minutos', 'km', 'km_euclid',
           'n_candidatos', 'radio_superado', 'estado']
@@ -44,7 +44,8 @@ class AssignCenters(OsrmAlgorithmBase):
             'vecina con tabla OSRM por bloque, (3) minimo tiempo/distancia de red. '
             'Escala pensada: cientos de miles o millones de demandas contra miles '
             'de centros. Escribe resultados por bloques (checkpoint) y permite '
-            'reanudar si se interrumpe.')
+            'reanudar si se interrumpe; al reanudar, las filas con error de '
+            'corridas anteriores se reintentan.')
 
     def createInstance(self):  # noqa: N802
         return AssignCenters()
@@ -119,6 +120,20 @@ class AssignCenters(OsrmAlgorithmBase):
         index = QgsSpatialIndex(centers_layer.getFeatures())
         feedback.pushInfo(('Centros: {0}').format(len(centers)))
 
+        # Fallar rapido con mensaje claro si el servidor no responde o el
+        # perfil elegido no existe (antes de procesar miles de filas).
+        feedback.setProgressText(('Verificando servidor OSRM...'))
+        try:
+            self.check_server(url, profile,
+                              [(c[1], c[2]) for c in centers.values()])
+        except Exception as e:  # noqa: BLE001
+            raise ValueError((
+                'No se pudo usar el servidor OSRM en {0} (perfil {1}): {2}\n'
+                'Verifica que el servidor este activo y que el perfil elegido '
+                'corresponda a ese servidor (Auto = puerto 5000, '
+                'A pie = puerto 5001).'
+            ).format(url, profile, e))
+
         # Pre-filtro euclidiano por demanda
         feedback.setProgressText(('Pre-filtro euclidiano...'))
         demand = []
@@ -137,9 +152,23 @@ class AssignCenters(OsrmAlgorithmBase):
             demand.append((str(f[did]), pt.x(), pt.y(), cand, flag))
         feedback.pushInfo(('Demanda total: {0}').format(len(demand)))
 
-        # Reanudacion desde checkpoint
+        # Reanudacion desde checkpoint. Solo filas 'OK'/'sin_ruta' se conservan
+        # en el parcial; las de error (servidor caido, etc.) se podan y se
+        # reintentan, para no arrastrarlas ni duplicar IDs en el final.
+        # HEADER[7] = 'estado'.
         partial = out_csv + '.parcial.csv'
-        done_ids = read_ids(partial) if (checkpoint and os.path.exists(partial)) else set()
+        done_ids = set()
+        if checkpoint and os.path.exists(partial):
+            n_retry = prune_csv(partial, HEADER, 7, ('OK', 'sin_ruta'))
+            if n_retry:
+                feedback.pushInfo((
+                    'Reintentando {0} filas con error de corridas anteriores'
+                ).format(n_retry))
+            done_ids = read_ids(partial)
+        elif os.path.exists(partial):
+            # Reanudacion desactivada: empezar de cero, no anexar a un
+            # parcial viejo (duplicaria filas).
+            os.remove(partial)
         if done_ids:
             feedback.pushInfo(('Reanudando: {0} ya procesadas').format(len(done_ids)))
         pending = [d for d in demand if d[0] not in done_ids]
@@ -216,7 +245,13 @@ class AssignCenters(OsrmAlgorithmBase):
                 'Cancelado. Avance guardado en {0} (vuelve a correr para reanudar).').format(partial))
             return {}
 
-        os.replace(partial, out_csv)
+        if os.path.exists(partial):
+            os.replace(partial, out_csv)
+        else:
+            # Nada que renombrar (p. ej. capa de demanda vacia): dejar un
+            # CSV con solo encabezado en vez de fallar con FileNotFoundError.
+            write_csv(out_csv, HEADER, [])
+            feedback.pushWarning(('La capa de demanda no tiene elementos'))
         if out_xlsx:
             if not write_xlsx(out_xlsx, 'asignaciones', HEADER, out_csv):
                 feedback.pushWarning(('openpyxl no disponible; se omite XLSX'))

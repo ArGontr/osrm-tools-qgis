@@ -21,6 +21,32 @@ def append_csv(path, header, rows):
         w.writerows(rows)
 
 
+def prune_csv(path, header, status_col, keep_values):
+    """Reescribe el CSV dejando solo filas cuyo estado este en keep_values.
+
+    Asi, al reanudar, las filas con error se reintentan sin dejar el renglon
+    viejo (evita duplicados de ID en el archivo final). Devuelve cuantas
+    filas se quitaron.
+    """
+    if not os.path.exists(path):
+        return 0
+    tmp = path + '.tmp'
+    removed = 0
+    with open(path, 'r', encoding='utf-8-sig') as fin, \
+            open(tmp, 'w', newline='', encoding='utf-8-sig') as fout:
+        reader = csv.reader(fin)
+        writer = csv.writer(fout)
+        writer.writerow(next(reader, header))
+        for row in reader:
+            estado = row[status_col] if len(row) > status_col else ''
+            if estado in keep_values:
+                writer.writerow(row)
+            else:
+                removed += 1
+    os.replace(tmp, path)
+    return removed
+
+
 def read_ids(path, col=0):
     """Lee la columna de IDs de un CSV existente (para reanudar)."""
     ids = set()
@@ -28,9 +54,8 @@ def read_ids(path, col=0):
         return ids
     with open(path, 'r', encoding='utf-8-sig') as f:
         reader = csv.reader(f)
-        for i, row in enumerate(reader):
-            if i == 0:
-                continue
+        next(reader, None)  # encabezado
+        for row in reader:
             if len(row) > col:
                 ids.add(row[col])
     return ids

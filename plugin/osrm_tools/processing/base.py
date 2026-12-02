@@ -15,6 +15,8 @@ from qgis.core import (
     QgsWkbTypes,
 )
 
+from .osrm_client import table
+
 # (etiqueta, url por defecto, perfil OSRM)
 PROFILES = [
     ('Auto (localhost:5000)', 'http://localhost:5000', 'driving'),
@@ -78,6 +80,16 @@ class OsrmAlgorithmBase(QgsProcessingAlgorithm):
         coords = geom.get('coordinates') or []
         return QgsGeometry.fromPolylineXY(
             [QgsPointXY(float(x), float(y)) for x, y in coords])
+
+    @staticmethod
+    def check_server(url, profile, points):
+        """Llamada 1x1 minima para fallar rapido con mensaje claro si el
+        servidor OSRM no responde o el perfil no existe, antes de procesar
+        miles de filas que terminarian como 'error:'. points: [(x, y), ...]
+        en lon/lat (se usan los dos primeros, o el mismo dos veces)."""
+        (x1, y1) = points[0]
+        (x2, y2) = points[1] if len(points) > 1 else points[0]
+        table(url, profile, [(x1, y1)], [(x2, y2)], timeout=15)
 
     @staticmethod
     def distance_area(context):
