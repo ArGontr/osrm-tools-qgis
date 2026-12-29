@@ -22,7 +22,7 @@ from ..base import OsrmAlgorithmBase, EPSG_4326, haversine_km
 from ..candidates import initial_candidates
 from ..osrm_client import OsrmError, table, route, probe_data_version
 from ..checkpoint import Progress, locked, now, _write_json_atomic
-PLUGIN_VERSION = '0.3.0'
+PLUGIN_VERSION = '0.3.1'
 HEADER = ['id_demanda', 'id_centro', 'minutos', 'km', 'km_euclid', 'n_candidatos', 'radio_superado', 'garantia', 'minutos_route', 'km_route', 'diferencia_pct', 'estado']
 STATUS_COL = len(HEADER) - 1
 TERMINAL_STATES = ('OK', 'sin_ruta', 'divergencia_table_route')
