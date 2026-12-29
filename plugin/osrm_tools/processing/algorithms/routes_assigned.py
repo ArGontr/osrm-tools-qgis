@@ -17,7 +17,7 @@ from qgis.core import (
     QgsWkbTypes,
 )
 
-from ..base import OsrmAlgorithmBase, EPSG_4326
+from ..base import OsrmAlgorithmBase, EPSG_4326, PARAMETER_INTEGER, VECTOR_POINT, VECTOR_POLYGON, WKB_LINE_STRING
 from ..osrm_client import route, OsrmError
 from ..writers import write_csv, write_xlsx
 
@@ -56,7 +56,7 @@ class RoutesAssigned(OsrmAlgorithmBase):
     def initAlgorithm(self, config=None):  # noqa: N802
         self.addParameter(QgsProcessingParameterVectorLayer(
             'ASSIGNED', ('Capa de demanda con asignación (puntos o polígonos)'),
-            types=[QgsProcessing.TypeVectorPoint, QgsProcessing.TypeVectorPolygon]))
+            types=[VECTOR_POINT, VECTOR_POLYGON]))
         self.addParameter(QgsProcessingParameterField(
             'DEMAND_ID', ('Campo ID en demanda'),
             parentLayerParameterName='ASSIGNED', optional=True))
@@ -65,7 +65,7 @@ class RoutesAssigned(OsrmAlgorithmBase):
             parentLayerParameterName='ASSIGNED'))
         self.addParameter(QgsProcessingParameterVectorLayer(
             'CENTERS', ('Capa de centros de servicio (puntos)'),
-            types=[QgsProcessing.TypeVectorPoint]))
+            types=[VECTOR_POINT]))
         self.addParameter(QgsProcessingParameterField(
             'CENTER_ID', ('Campo ID en centros'),
             parentLayerParameterName='CENTERS'))
@@ -76,7 +76,7 @@ class RoutesAssigned(OsrmAlgorithmBase):
             'WITH_GEOM', ('Crear capa de líneas de ruta'), defaultValue=True))
         self.addParameter(QgsProcessingParameterNumber(
             'THREADS', ('Hilos paralelos'),
-            type=QgsProcessingParameterNumber.Integer, defaultValue=4,
+            type=PARAMETER_INTEGER, defaultValue=4,
             minValue=1, maxValue=16))
         self.addParameter(QgsProcessingParameterFileDestination(
             'OUTPUT_CSV', ('Tabla de resultados (CSV)'),
@@ -192,7 +192,7 @@ class RoutesAssigned(OsrmAlgorithmBase):
                 'ROUTES',
                 context,
                 fields,
-                QgsWkbTypes.LineString,
+                WKB_LINE_STRING,
                 EPSG_4326
             )
 
