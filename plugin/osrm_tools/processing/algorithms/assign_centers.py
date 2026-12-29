@@ -18,11 +18,11 @@ from uuid import uuid4
 from queue import SimpleQueue
 from concurrent.futures import ThreadPoolExecutor, wait, FIRST_COMPLETED
 from qgis.core import QgsCoordinateReferenceSystem, QgsCoordinateTransform, QgsFeature, QgsGeometry, QgsPointXY, QgsProcessing, QgsProcessingException, QgsProcessingParameterBoolean, QgsProcessingParameterEnum, QgsProcessingParameterString, QgsProcessingParameterField, QgsProcessingParameterFileDestination, QgsProcessingParameterNumber, QgsProcessingParameterVectorLayer, QgsSpatialIndex
-from ..base import OsrmAlgorithmBase, EPSG_4326, haversine_km
+from ..base import OsrmAlgorithmBase, EPSG_4326, haversine_km, PARAMETER_INTEGER, PARAMETER_DOUBLE, VECTOR_POINT, VECTOR_POLYGON
 from ..candidates import initial_candidates
 from ..osrm_client import OsrmError, table, route, probe_data_version
 from ..checkpoint import Progress, locked, now, _write_json_atomic
-PLUGIN_VERSION = '0.3.1'
+PLUGIN_VERSION = '0.3.2'
 HEADER = ['id_demanda', 'id_centro', 'minutos', 'km', 'km_euclid', 'n_candidatos', 'radio_superado', 'garantia', 'minutos_route', 'km_route', 'diferencia_pct', 'estado']
 STATUS_COL = len(HEADER) - 1
 TERMINAL_STATES = ('OK', 'sin_ruta', 'divergencia_table_route')
@@ -53,22 +53,22 @@ class AssignCenters(OsrmAlgorithmBase):
         return AssignCenters()
 
     def initAlgorithm(self, config=None):
-        self.addParameter(QgsProcessingParameterVectorLayer('DEMAND', 'Capa de demanda (puntos o polígonos)', types=[QgsProcessing.TypeVectorPoint, QgsProcessing.TypeVectorPolygon]))
+        self.addParameter(QgsProcessingParameterVectorLayer('DEMAND', 'Capa de demanda (puntos o polígonos)', types=[VECTOR_POINT, VECTOR_POLYGON]))
         self.addParameter(QgsProcessingParameterField('DEMAND_ID', 'Campo ID en demanda', parentLayerParameterName='DEMAND'))
-        self.addParameter(QgsProcessingParameterVectorLayer('CENTERS', 'Capa de centros de servicio (puntos)', types=[QgsProcessing.TypeVectorPoint]))
+        self.addParameter(QgsProcessingParameterVectorLayer('CENTERS', 'Capa de centros de servicio (puntos)', types=[VECTOR_POINT]))
         self.addParameter(QgsProcessingParameterField('CENTER_ID', 'Campo ID en centros', parentLayerParameterName='CENTERS'))
         self.addParameter(QgsProcessingParameterEnum('DIRECTION', 'Sentido del desplazamiento', options=['Demanda → centro', 'Centro → demanda'], defaultValue=DIRECTION_DEMAND_TO_CENTER))
         self.addParameter(QgsProcessingParameterEnum('CANDIDATE_MODE', 'Candidatos a evaluar', options=['K vecinos por distancia esférica — heurístico', 'K adaptativo hasta el máximo configurado', 'Todos los centros elegibles — exhaustivo table'], defaultValue=CANDIDATE_MODE_K))
-        self.addParameter(QgsProcessingParameterNumber('K', 'K inicial de centros vecinos', type=QgsProcessingParameterNumber.Integer, defaultValue=10, minValue=1, maxValue=999))
-        self.addParameter(QgsProcessingParameterNumber('ADAPTIVE_MAX_K', 'Máximo K en modo adaptativo', type=QgsProcessingParameterNumber.Integer, defaultValue=100, minValue=1, maxValue=100000))
-        self.addParameter(QgsProcessingParameterNumber('MAX_RADIUS_KM', 'Radio esférico máximo (km; 0 = sin límite)', type=QgsProcessingParameterNumber.Double, defaultValue=0.0, minValue=0.0))
-        self.addParameter(QgsProcessingParameterNumber('CHUNK', 'Demandas máximas por bloque en modo K fijo', type=QgsProcessingParameterNumber.Integer, defaultValue=750, minValue=1, maxValue=5000))
-        self.addParameter(QgsProcessingParameterNumber('THREADS', 'Hilos paralelos', type=QgsProcessingParameterNumber.Integer, defaultValue=4, minValue=1, maxValue=8))
-        self.addParameter(QgsProcessingParameterNumber('MAX_CELLS', 'Máximo de celdas por llamada table (fuentes × destinos)', type=QgsProcessingParameterNumber.Integer, defaultValue=9000, minValue=1))
-        self.addParameter(QgsProcessingParameterNumber('MAX_COORDS', 'Máximo de coordenadas únicas por llamada', type=QgsProcessingParameterNumber.Integer, defaultValue=2000, minValue=2))
+        self.addParameter(QgsProcessingParameterNumber('K', 'K inicial de centros vecinos', type=PARAMETER_INTEGER, defaultValue=10, minValue=1, maxValue=999))
+        self.addParameter(QgsProcessingParameterNumber('ADAPTIVE_MAX_K', 'Máximo K en modo adaptativo', type=PARAMETER_INTEGER, defaultValue=100, minValue=1, maxValue=100000))
+        self.addParameter(QgsProcessingParameterNumber('MAX_RADIUS_KM', 'Radio esférico máximo (km; 0 = sin límite)', type=PARAMETER_DOUBLE, defaultValue=0.0, minValue=0.0))
+        self.addParameter(QgsProcessingParameterNumber('CHUNK', 'Demandas máximas por bloque en modo K fijo', type=PARAMETER_INTEGER, defaultValue=750, minValue=1, maxValue=5000))
+        self.addParameter(QgsProcessingParameterNumber('THREADS', 'Hilos paralelos', type=PARAMETER_INTEGER, defaultValue=4, minValue=1, maxValue=8))
+        self.addParameter(QgsProcessingParameterNumber('MAX_CELLS', 'Máximo de celdas por llamada table (fuentes × destinos)', type=PARAMETER_INTEGER, defaultValue=9000, minValue=1))
+        self.addParameter(QgsProcessingParameterNumber('MAX_COORDS', 'Máximo de coordenadas únicas por llamada', type=PARAMETER_INTEGER, defaultValue=2000, minValue=2))
         self.addParameter(QgsProcessingParameterBoolean('VALIDATE_WITH_ROUTE', 'Validar asignación con OSRM route', defaultValue=False))
-        self.addParameter(QgsProcessingParameterNumber('ROUTE_TOLERANCE_PCT', 'Tolerancia table/route (%)', type=QgsProcessingParameterNumber.Double, defaultValue=2.0, minValue=0.0))
-        self.addParameter(QgsProcessingParameterNumber('ROUTE_TOLERANCE_MIN', 'Tolerancia table/route adicional (minutos)', type=QgsProcessingParameterNumber.Double, defaultValue=0.5, minValue=0.0))
+        self.addParameter(QgsProcessingParameterNumber('ROUTE_TOLERANCE_PCT', 'Tolerancia table/route (%)', type=PARAMETER_DOUBLE, defaultValue=2.0, minValue=0.0))
+        self.addParameter(QgsProcessingParameterNumber('ROUTE_TOLERANCE_MIN', 'Tolerancia table/route adicional (minutos)', type=PARAMETER_DOUBLE, defaultValue=0.5, minValue=0.0))
         self.addParameter(QgsProcessingParameterBoolean('CHECKPOINT', 'Guardar avance reanudable', defaultValue=True))
         self.addParameter(QgsProcessingParameterEnum('CHECKPOINT_CONFLICT', 'Si el checkpoint no es compatible', options=['Detener con error', 'Reiniciar con copia del parcial incompatible'], defaultValue=0))
         self.addParameter(QgsProcessingParameterString('NETWORK_ID', 'Identificador de red declarado por el operador (necesario para reutilizar filas)', optional=True, defaultValue=''))
