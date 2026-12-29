@@ -11,7 +11,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-USER_AGENT = 'osrm-tools-qgis/0.3.0'
+USER_AGENT = 'osrm-tools-qgis/0.3.1'
 DEFAULT_TIMEOUT = 180
 
 
