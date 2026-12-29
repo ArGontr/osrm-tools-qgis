@@ -8,7 +8,7 @@ from qgis.core import (
     QgsProcessingParameterVectorLayer,
 )
 
-from ..base import OsrmAlgorithmBase
+from ..base import OsrmAlgorithmBase, PARAMETER_INTEGER, VECTOR_POINT, VECTOR_POLYGON
 from ..osrm_client import table, table_steps
 from ..writers import write_csv, write_xlsx
 
@@ -43,19 +43,19 @@ class MatrixMXN(OsrmAlgorithmBase):
     def initAlgorithm(self, config=None):  # noqa: N802
         self.addParameter(QgsProcessingParameterVectorLayer(
             'SOURCES', ('Capa de origenes (fuentes)'),
-            types=[QgsProcessing.TypeVectorPoint, QgsProcessing.TypeVectorPolygon]))
+            types=[VECTOR_POINT, VECTOR_POLYGON]))
         self.addParameter(QgsProcessingParameterField(
             'SOURCE_ID', ('Campo ID en origenes'),
             parentLayerParameterName='SOURCES'))
         self.addParameter(QgsProcessingParameterVectorLayer(
             'DESTS', ('Capa de destinos'),
-            types=[QgsProcessing.TypeVectorPoint, QgsProcessing.TypeVectorPolygon]))
+            types=[VECTOR_POINT, VECTOR_POLYGON]))
         self.addParameter(QgsProcessingParameterField(
             'DEST_ID', ('Campo ID en destinos'),
             parentLayerParameterName='DESTS'))
         self.addParameter(QgsProcessingParameterNumber(
             'MAX_CELLS', ('Max. celdas por llamada (fuentes x destinos)'),
-            type=QgsProcessingParameterNumber.Integer, defaultValue=9000,
+            type=PARAMETER_INTEGER, defaultValue=9000,
             minValue=1))
         self.addParameter(QgsProcessingParameterFileDestination(
             'OUTPUT_CSV', ('Matriz (CSV)'), fileFilter='CSV (*.csv)'))

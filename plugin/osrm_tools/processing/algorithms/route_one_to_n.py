@@ -16,7 +16,7 @@ from qgis.core import (
     QgsWkbTypes,
 )
 
-from ..base import OsrmAlgorithmBase, EPSG_4326
+from ..base import OsrmAlgorithmBase, EPSG_4326, PARAMETER_INTEGER, VECTOR_POINT, VECTOR_POLYGON, WKB_LINE_STRING
 from ..osrm_client import route, OsrmError
 from ..writers import write_csv, write_xlsx
 
@@ -52,10 +52,10 @@ class RouteOneToN(OsrmAlgorithmBase):
     def initAlgorithm(self, config=None):  # noqa: N802
         self.addParameter(QgsProcessingParameterVectorLayer(
             'ORIGIN', ('Capa de origen (1 punto)'),
-            types=[QgsProcessing.TypeVectorPoint]))
+            types=[VECTOR_POINT]))
         self.addParameter(QgsProcessingParameterVectorLayer(
             'DEST', ('Capa de destinos'),
-            types=[QgsProcessing.TypeVectorPoint, QgsProcessing.TypeVectorPolygon]))
+            types=[VECTOR_POINT, VECTOR_POLYGON]))
         self.addParameter(QgsProcessingParameterField(
             'DEST_ID', ('Campo ID en destinos'),
             parentLayerParameterName='DEST'))
@@ -63,7 +63,7 @@ class RouteOneToN(OsrmAlgorithmBase):
             'WITH_GEOM', ('Crear capa de lineas de ruta'), defaultValue=True))
         self.addParameter(QgsProcessingParameterNumber(
             'THREADS', ('Hilos paralelos'),
-            type=QgsProcessingParameterNumber.Integer, defaultValue=4,
+            type=PARAMETER_INTEGER, defaultValue=4,
             minValue=1, maxValue=16))
         self.addParameter(QgsProcessingParameterFileDestination(
             'OUTPUT_CSV', ('Tabla de resultados (CSV)'),
@@ -129,7 +129,7 @@ class RouteOneToN(OsrmAlgorithmBase):
             fields.append(QgsField('minutos', QVariant.Double))
             (sink, dest_id) = self.parameterAsSink(
                 parameters, 'ROUTES', context, fields,
-                QgsWkbTypes.LineString, EPSG_4326)
+                WKB_LINE_STRING, EPSG_4326)
 
         def worker(it):
             dest_id_s, x, y = it
