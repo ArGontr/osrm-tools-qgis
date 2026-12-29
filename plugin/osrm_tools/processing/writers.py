@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Escritores CSV/XLSX compartidos."""
 import csv
+import io
 import os
 
 
@@ -11,14 +12,21 @@ def write_csv(path, header, rows):
         w.writerows(rows)
 
 
-def append_csv(path, header, rows):
-    """Anexa filas; escribe encabezado si el archivo es nuevo o vacio."""
-    write_header = not os.path.exists(path) or os.path.getsize(path) == 0
-    with open(path, 'a', newline='', encoding='utf-8-sig') as f:
-        w = csv.writer(f)
-        if write_header:
-            w.writerow(header)
-        w.writerows(rows)
+def append_csv(path, header, rows, checksum=None):
+    """Serializa un lote una vez y actualiza la huella de los bytes escritos."""
+    new = not os.path.exists(path) or os.path.getsize(path) == 0
+    buffer = io.StringIO(newline='')
+    writer = csv.writer(buffer)
+    if new:
+        writer.writerow(header)
+    writer.writerows(rows)
+    data = buffer.getvalue().encode('utf-8-sig' if new else 'utf-8')
+    with open(path, 'ab') as stream:
+        stream.write(data)
+        stream.flush()
+        os.fsync(stream.fileno())
+    if checksum is not None:
+        checksum.update(data)
 
 
 def prune_csv(path, header, status_col, keep_values):
