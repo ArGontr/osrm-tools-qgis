@@ -7,7 +7,8 @@ import platform
 import queue
 import shutil
 import socket
-import subprocess
+# La importación se limita a los wrappers con listas y shell=False.
+import subprocess  # nosec B404
 import sys
 import tarfile
 import tempfile
@@ -18,7 +19,9 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-USER_AGENT = 'osrm-tools-qgis/0.2'
+from ..network import open_http
+
+USER_AGENT = 'osrm-tools-qgis/0.3.3'
 DOCKER_IMAGE = 'ghcr.io/project-osrm/osrm-backend:latest'
 BINARIES_API = 'https://api.github.com/repos/e-kotov/osrm-binaries/releases/latest'
 GEOFABRIK_HOST = 'download.geofabrik.de'
@@ -31,6 +34,25 @@ class ServerError(Exception):
 
 class OperationCancelled(ServerError):
     """Operación cancelada por el usuario."""
+
+
+def _command_list(command):
+    if isinstance(command, (str, bytes)) or not command:
+        raise ServerError('El comando debe ser una lista de argumentos no vacía.')
+    arguments = [str(part) for part in command]
+    if any('\x00' in part for part in arguments):
+        raise ServerError('El comando contiene un argumento inválido.')
+    return arguments
+
+
+def _run_subprocess(command, **kwargs):
+    # Sólo listas de argumentos y shell=False; nunca se interpreta texto como shell.
+    return subprocess.run(_command_list(command), shell=False, **kwargs)  # nosec B603
+
+
+def _popen_subprocess(command, **kwargs):
+    # Sólo listas de argumentos y shell=False; nunca se interpreta texto como shell.
+    return subprocess.Popen(_command_list(command), shell=False, **kwargs)  # nosec B603
 
 
 def _check_cancelled(cancel_event):
@@ -65,11 +87,12 @@ def _safe_extract_tar(archive, destination):
                     raise ServerError('El archivo descargado contiene un enlace inseguro.')
             if member.isdev():
                 raise ServerError('El archivo descargado contiene un dispositivo no permitido.')
-        # Las rutas ya se validaron; fully_trusted conserva permisos de binarios.
-        if sys.version_info >= (3, 12):
-            tar.extractall(str(destination), members=members, filter='fully_trusted')
-        else:
-            tar.extractall(str(destination), members=members)  # nosec: rutas validadas
+        # Extrae miembros ya validados; el filtro tar conserva permisos ejecutables.
+        for member in members:
+            if sys.version_info >= (3, 12):
+                tar.extract(member, str(destination), filter='tar')
+            else:
+                tar.extract(member, str(destination))
 
 
 def is_osrm_running(url='http://127.0.0.1:5000', timeout=1.5):
@@ -77,7 +100,7 @@ def is_osrm_running(url='http://127.0.0.1:5000', timeout=1.5):
     probe = url.rstrip('/') + '/route/v1/driving/0,0;0,0?overview=false'
     request = urllib.request.Request(probe, headers={'User-Agent': USER_AGENT})
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with open_http(request, timeout=timeout) as response:
             payload = json.loads(response.read().decode('utf-8'))
     except urllib.error.HTTPError as exc:
         try:
@@ -117,7 +140,7 @@ class LocalServerManager:
         if not executable:
             return False
         try:
-            result = subprocess.run(
+            result = _run_subprocess(
                 [executable, 'version', '--format', '{{.Server.Version}}'],
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=8,
                 check=False, creationflags=self._creationflags())
@@ -138,7 +161,7 @@ class LocalServerManager:
         partial = destination.with_name(destination.name + '.part')
         request = urllib.request.Request(url, headers={'User-Agent': USER_AGENT})
         try:
-            with urllib.request.urlopen(request, timeout=90) as response, \
+            with open_http(request, timeout=90) as response, \
                     open(str(partial), 'wb') as stream:
                 total = int(response.headers.get('Content-Length') or 0)
                 done = 0
@@ -212,7 +235,7 @@ class LocalServerManager:
             BINARIES_API, headers={'User-Agent': USER_AGENT,
                                    'Accept': 'application/vnd.github+json'})
         try:
-            with urllib.request.urlopen(request, timeout=45) as response:
+            with open_http(request, timeout=45) as response:
                 release = json.loads(response.read().decode('utf-8'))
         except urllib.error.HTTPError as exc:
             raise ServerError('GitHub no permitió consultar OSRM ({0}). '
@@ -425,7 +448,7 @@ class LocalServerManager:
             raise ServerError('Docker está instalado, pero su servicio no responde. '
                               'Abre Docker Desktop y reintenta.')
         try:
-            subprocess.run([executable, 'image', 'inspect', image],
+            _run_subprocess([executable, 'image', 'inspect', image],
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                            check=True, creationflags=self._creationflags())
         except subprocess.CalledProcessError:
@@ -450,7 +473,7 @@ class LocalServerManager:
     def _run(self, command, cwd, progress, cancel_event, timeout=None):
         self._log('$ ' + ' '.join(str(part) for part in command))
         try:
-            process = subprocess.Popen(
+            process = _popen_subprocess(
                 [str(part) for part in command], cwd=str(cwd) if cwd else None,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                 universal_newlines=True, encoding='utf-8', errors='replace',
@@ -543,7 +566,7 @@ class LocalServerManager:
         if os.name != 'nt':
             kwargs['start_new_session'] = True
         try:
-            process = subprocess.Popen(command, **kwargs)
+            process = _popen_subprocess(command, **kwargs)
         except OSError as exc:
             log_stream.close()
             raise ServerError('No se pudo iniciar osrm-routed: {0}'.format(exc))
@@ -561,7 +584,7 @@ class LocalServerManager:
             return False
         name = self._container_name(port)
         try:
-            result = subprocess.run(
+            result = _run_subprocess(
                 [executable, 'inspect', '--type', 'container', '--format',
                  '{{index .Config.Labels "org.osrm-tools-qgis.managed"}}', name],
                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -641,7 +664,7 @@ class LocalServerManager:
             executable = self.docker_executable()
             if executable:
                 try:
-                    subprocess.run([executable, 'stop', '--time', '10', container],
+                    _run_subprocess([executable, 'stop', '--time', '10', container],
                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                    timeout=20, check=False,
                                    creationflags=self._creationflags())
