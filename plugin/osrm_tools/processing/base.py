@@ -30,6 +30,16 @@ PERFIL_PERSONALIZADO = 'Personalizada'
 
 EPSG_4326 = QgsCoordinateReferenceSystem.fromEpsgId(4326)
 
+# Enums con ámbito en Qt6 y fallback para Qt5/QGIS 3.
+PARAMETER_INTEGER = getattr(QgsProcessingParameterNumber, 'Type',
+                            QgsProcessingParameterNumber).Integer
+PARAMETER_DOUBLE = getattr(QgsProcessingParameterNumber, 'Type',
+                           QgsProcessingParameterNumber).Double
+VECTOR_POINT = getattr(QgsProcessing, 'SourceType', QgsProcessing).TypeVectorPoint
+VECTOR_POLYGON = getattr(QgsProcessing, 'SourceType', QgsProcessing).TypeVectorPolygon
+GEOMETRY_POINT = getattr(QgsWkbTypes, 'GeometryType', QgsWkbTypes).PointGeometry
+WKB_LINE_STRING = getattr(QgsWkbTypes, 'Type', QgsWkbTypes).LineString
+
 
 class OsrmAlgorithmBase(QgsProcessingAlgorithm):
 
@@ -47,7 +57,7 @@ class OsrmAlgorithmBase(QgsProcessingAlgorithm):
         if with_snap:
             self.addParameter(QgsProcessingParameterNumber(
                 'SNAP_RADIUS', ('Radio de snap a la vialidad en "route" (m; 0 = ilimitado)'),
-                type=QgsProcessingParameterNumber.Integer, defaultValue=350, minValue=0))
+                type=PARAMETER_INTEGER, defaultValue=350, minValue=0))
 
     def resolve_server(self, parameters, context):
         idx = self.parameterAsEnum(parameters, 'PERFIL', context)
@@ -73,7 +83,7 @@ class OsrmAlgorithmBase(QgsProcessingAlgorithm):
         """QgsPointXY representativo: vertice si es punto, point-on-surface si no."""
         if geom is None or geom.isEmpty():
             return None
-        if geom.type() == QgsWkbTypes.PointGeometry:
+        if geom.type() == GEOMETRY_POINT:
             if geom.isMultipart():
                 points = geom.asMultiPoint()
                 return points[0] if points else None
@@ -117,7 +127,7 @@ class OsrmAlgorithmBase(QgsProcessingAlgorithm):
                 raise ValueError('Vértice {} sin dos coordenadas finitas'.format(i))
             points.append(QgsPointXY(*validate_lonlat(*xy)))
         line = QgsGeometry.fromPolylineXY(points)
-        if (line.isNull() or line.isEmpty() or line.wkbType() != QgsWkbTypes.LineString
+        if (line.isNull() or line.isEmpty() or line.wkbType() != WKB_LINE_STRING
                 or len(line.asPolyline()) != len(points)):
             raise ValueError('Conversión incompleta a LineString')
         if line.length() == 0 and not coincident:
