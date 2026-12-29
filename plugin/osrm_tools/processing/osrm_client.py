@@ -11,7 +11,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-USER_AGENT = 'osrm-tools-qgis/0.3.2'
+from ..network import open_http
+
+USER_AGENT = 'osrm-tools-qgis/0.3.3'
 DEFAULT_TIMEOUT = 180
 
 
@@ -85,7 +87,7 @@ def _request_json(url, timeout=DEFAULT_TIMEOUT, retries=3, backoff=1.5):
             req = urllib.request.Request(url, headers=headers)
             if req.type not in ('http', 'https') or not req.host:
                 raise ValueError('URL HTTP inválida')
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
+            with open_http(req, timeout=timeout) as resp:
                 body = resp.read()
         except urllib.error.HTTPError as exc:
             try:

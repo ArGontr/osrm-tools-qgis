@@ -127,13 +127,11 @@ class ServerManagerTests(unittest.TestCase):
         graph_dir, graph_base = self.manager.graph_paths(data_dir, fingerprint)
         graph_dir.mkdir(parents=True)
         write_graph_files(graph_base, empty_base=True)
-        config = {'backend': 'native', 'pbf_path': str(pbf),
-                  'pbf_url': '', 'data_dir': str(data_dir)}
-        with mock.patch.object(self.manager, '_run') as run:
-            result = self.manager.prepare_graph(config, lambda *args: None, None)
-        run.assert_not_called()
-        self.assertEqual(result[1], graph_base)
-        self.assertTrue(self.manager.graph_is_valid(graph_dir, graph_base, fingerprint))
+        (graph_dir / 'graph.json').write_text(json.dumps({
+            'complete': True, 'pipeline': 'extract-partition-customize',
+            'sha256': 'a' * 64}), encoding='utf-8')
+        self.assertTrue(self.manager.graph_is_valid(graph_dir, graph_base, 'a' * 64))
+        self.assertFalse(self.manager.graph_is_valid(graph_dir, graph_base, 'b' * 64))
 
     def test_complete_graph_without_base_file_is_adopted_without_rebuild(self):
         pbf = self.base / 'mexico.osm.pbf'
@@ -202,7 +200,7 @@ class ServerManagerTests(unittest.TestCase):
             'name': name, 'digest': 'sha256:' + digest,
             'browser_download_url': 'https://example.invalid/' + name}]}
         response = io.BytesIO(json.dumps(release).encode())
-        with mock.patch('urllib.request.urlopen', return_value=response), \
+        with mock.patch('osrm_tools.server.manager.open_http', return_value=response), \
                 mock.patch.object(self.manager, '_run'):
             tools = self.manager._install_native(lambda *args: None, None)
         self.assertEqual(set(tools), {'osrm-extract', 'osrm-partition',

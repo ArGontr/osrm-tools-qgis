@@ -2,7 +2,7 @@
 name=OSRM Tools
 description=Local OSRM server management with Docker or verified binaries, plus routing, travel-time/distance matrices and large-scale demand assignment.
 about=OSRM Tools adds local OSRM server management and Processing algorithms for one-to-many routes, MxN matrices, demand assignment and assigned-route generation. Requires an OSM PBF file to prepare a local graph. Docker is recommended; alternatively, the plugin downloads platform-specific OSRM binaries with SHA-256 verification. Existing OSRM servers on localhost are also supported. Preparing a national graph can require substantial RAM and disk space. openpyxl is required only for optional XLSX output.
-version=0.3.2
+version=0.3.3
 qgisMinimumVersion=3.28
 author=ArGontr
 email=argontc@gmail.com
