@@ -19,9 +19,23 @@ algoritmos integrados en la caja de herramientas de Procesamiento de QGIS
 - QGIS >= 3.28 (compatible con QGIS 4 y desarrollado originalmente en 3.44).
 - Uno o dos servidores OSRM propios (externos o administrados por el plugin).
   El servidor administrado usa `--max-table-size 10000`; el parametro
-  *Max. localidades por llamada* debe ser menor (default del plugin: 9000).
+  *Max. celdas por llamada* debe ser menor (default del plugin: 9000).
+  OSRM calcula ese limite como fuentes x destinos, no como coordenadas.
 - El plugin usa solo la stdlib de Python para HTTP (`urllib`); el XLSX opcional
   requiere `openpyxl` (incluido en QGIS para Windows).
+
+## Mejoras de 0.3.0
+
+- Reproyeccion interna de capas a EPSG:4326 y validacion de coordenadas.
+- Sentido de desplazamiento demanda-centro o centro-demanda.
+- Candidatos K, K adaptativo o todos los centros; K vuelve a usar el indice
+  espacial sin recorrer todos los centros cuando no hay radio.
+- Bloques `table` limitados por celdas y coordenadas, con subdivision ante
+  errores recuperables y validacion opcional contra `route`.
+- Checkpoints con manifiesto, huellas de insumos, SHA-256, bloqueo de salidas,
+  respaldo de conflictos y publicacion atomica de CSV/XLSX.
+- Manejo explicito de geometrias vacias, rutas ausentes y errores de escritura.
+- Se conserva intacta la administracion del servidor local con Docker/binarios.
 
 ## Instalacion desde GitHub
 
@@ -98,8 +112,11 @@ requiere glibc compatible con el paquete; Docker es la alternativa si falla.
 3. Algoritmo *Asignar demanda a centros de servicio*: K=10 candidatos
    euclidianos, radio opcional, bloques de 750, 4 hilos.
 4. Salida CSV/XLSX: `id_demanda, id_centro, minutos, km, km_euclid,
-   n_candidatos, radio_superado, estado`.
-5. Si se cancela, el archivo `.parcial.csv` permite reanudar al volver a correr.
+   n_candidatos, radio_superado, garantia, minutos_route, km_route,
+   diferencia_pct, estado`.
+5. Si se cancela o quedan errores reintentables, `.parcial.csv` y su manifiesto
+   permiten reanudar. Declara `NETWORK_ID` para reutilizar filas terminales;
+   si cambian insumos o parametros, el avance incompatible no se mezcla.
 
 ## Estructura
 
@@ -115,9 +132,12 @@ plugin/osrm_tools/
     manager.py         # Docker/binarios, PBF, grafo y subproceso
   processing/
     provider.py
-    base.py            # parametros y utilidades comunes
+    base.py            # parametros y utilidades comunes QGIS
+    candidates.py      # seleccion K/radio mediante indice espacial
+    checkpoint.py      # integridad, reanudacion y publicacion atomica
+    geo.py             # distancia Haversine sin dependencias Qt
     osrm_client.py     # cliente HTTP (table/route por GET, reintentos)
-    writers.py         # CSV/XLSX, checkpoint
+    writers.py         # CSV/XLSX y utilidades de escritura
     algorithms/
       route_one_to_n.py
       matrix_mxn.py
