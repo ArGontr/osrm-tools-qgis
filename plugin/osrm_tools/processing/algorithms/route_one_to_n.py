@@ -1,13 +1,12 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 
 from qgis.PyQt.QtCore import QVariant
 from qgis.core import (
-    QgsCoordinateReferenceSystem,
     QgsFeature,
     QgsField,
     QgsFields,
-    QgsGeometry,
     QgsProcessing,
+    QgsProcessingException,
     QgsProcessingParameterBoolean,
     QgsProcessingParameterFeatureSink,
     QgsProcessingParameterField,
@@ -32,7 +31,7 @@ class RouteOneToN(OsrmAlgorithmBase):
     def displayName(self):  # noqa: N802
         return ('Enrutar 1 origen a N destinos')
 
-    def group(self):
+    def group(self):  # noqa: N802
         return ('Enrutamiento')
 
     def groupId(self):  # noqa: N802
@@ -40,11 +39,12 @@ class RouteOneToN(OsrmAlgorithmBase):
 
     def shortHelpString(self):  # noqa: N802
         return (
-            'Calcula la ruta por red vial (OSRM) desde el primer punto de la capa de '
-            'origen hacia cada elemento de la capa de destinos (puntos o poligonos; '
-            'para poligonos usa un punto garantizado dentro). Devuelve tabla CSV/XLSX '
-            'con tiempo y distancia de red, y opcionalmente una capa de lineas con '
-            'las geometrias de las rutas (EPSG:4326).')
+            'Calcula la ruta por red vial (OSRM) desde el primer punto válido de la '
+            'capa de origen hacia cada elemento de la capa de destinos (puntos o '
+            'poligonos; para poligonos usa un punto garantizado dentro). Las capas '
+            'se reproyectan internamente a EPSG:4326. Devuelve tabla CSV/XLSX con '
+            'tiempo y distancia de red, y opcionalmente una capa de lineas con las '
+            'geometrias de las rutas (EPSG:4326).')
 
     def createInstance(self):  # noqa: N802
         return RouteOneToN()
@@ -86,21 +86,39 @@ class RouteOneToN(OsrmAlgorithmBase):
         url, profile = self.resolve_server(parameters, context)
         snap = self.resolve_snap_radius(parameters, context)
 
-        feats = list(origin_layer.getFeatures())
-        if not feats:
-            raise ValueError(('La capa de origen no tiene elementos'))
-        o_pt = self.representative_point(feats[0].geometry())
+        o_pt = None
+        empty_origins = 0
+        for f in origin_layer.getFeatures():
+            p = self.point_in_wgs84(f.geometry(), origin_layer.crs(), context)
+            if p is None:
+                empty_origins += 1
+            else:
+                o_pt = p
+                break
+        if empty_origins:
+            feedback.pushWarning(('Origenes omitidos por geometría vacía: {0}').format(empty_origins))
+        if o_pt is None:
+            raise ValueError(('La capa de origen no tiene un punto válido'))
         o_x, o_y = o_pt.x(), o_pt.y()
 
         dests = []
+        empty_dests = 0
         for f in dest_layer.getFeatures():
-            p = self.representative_point(f.geometry())
-            # Solo floats hacia los hilos (los objetos sip/Qt no son
-            # thread-safe dentro del hilo-tarea de QGIS).
-            dests.append((str(f[id_field]), p.x(), p.y()))
+            p = self.point_in_wgs84(f.geometry(), dest_layer.crs(), context)
+            if p is None:
+                empty_dests += 1
+            else:
+                # Solo floats hacia los hilos (los objetos sip/Qt no son
+                # thread-safe dentro del hilo-tarea de QGIS).
+                dests.append((str(f[id_field]), p.x(), p.y()))
+        if empty_dests:
+            feedback.pushWarning(('Destinos omitidos por geometría vacía: {0}').format(empty_dests))
         if not dests:
-            raise ValueError(('La capa de destinos no tiene elementos'))
+            raise ValueError(('La capa de destinos no tiene elementos válidos'))
         feedback.pushInfo(('Destinos: {0}').format(len(dests)))
+
+        feedback.setProgressText(('Verificando servidor OSRM...'))
+        self.check_server(url, profile, [(o_x, o_y), (dests[0][1], dests[0][2])])
 
         sink = None
         dest_id = None
@@ -129,6 +147,7 @@ class RouteOneToN(OsrmAlgorithmBase):
         results = self.run_threaded(dests, worker, threads, feedback)
 
         rows = []
+        generated = 0
         for item, res in zip(dests, results):
             if res is None:
                 rows.append((item[0], '', '', 'error interno'))
@@ -137,19 +156,19 @@ class RouteOneToN(OsrmAlgorithmBase):
             if err is not None:
                 rows.append((dest_id_s, '', '', err))
                 continue
-            rows.append((dest_id_s, round(dur / 60.0, 2), round(dist / 1000.0, 3), 'OK'))
-            if sink is not None and geom_geojson:
-                f = QgsFeature(fields)
-                f.setAttribute('id_destino', dest_id_s)
-                f.setAttribute('km', round(dist / 1000.0, 3))
-                f.setAttribute('minutos', round(dur / 60.0, 2))
-                f.setGeometry(self.line_from_geojson(geom_geojson))
-                sink.addFeature(f)
+            minutes, km = round(dur / 60.0, 2), round(dist / 1000.0, 3)
+            state = 'OK'
+            if with_geom:
+                state = self.store_route_line(
+                    sink, fields, {'id_destino': dest_id_s}, minutes, km,
+                    geom_geojson, (o_x, o_y) == item[1:3], feedback)
+                generated += int(state == 'OK')
+            rows.append((dest_id_s, minutes, km, state))
 
         write_csv(out_csv, HEADER, rows)
-        if out_xlsx:
-            write_xlsx(out_xlsx, 'rutas', HEADER, out_csv)
+        if out_xlsx and not write_xlsx(out_xlsx, 'rutas', HEADER, out_csv):
+            raise QgsProcessingException(
+                'No se pudo crear el XLSX. Instala openpyxl o elimina la salida XLSX.')
 
-        n_err = sum(1 for r in rows if r[3] != 'OK')
-        feedback.pushInfo(('OK: {0} | con error: {1}').format(len(rows) - n_err, n_err))
+        self.report_routes(feedback, len(dests), rows, with_geom, generated)
         return {'OUTPUT_CSV': out_csv, 'OUTPUT_XLSX': out_xlsx, 'ROUTES': dest_id}
